@@ -1,0 +1,113 @@
+# ═══════════════════════════════════════════════════════════════
+# FCCPD — Demo: Crash Failure + Healthcheck + Restart Policy
+#
+# Três serviços demonstram comportamentos diferentes:
+#
+#   servidor-estavel   → restart policy: always   | sem crash automático
+#   servidor-instavel  → restart policy: on-failure:5 | auto-crash a cada 20s
+#   servidor-sem-restart → restart policy: no     | morre e não volta
+#
+# Cada um expõe um endpoint de healthcheck que o Docker monitora.
+# ═══════════════════════════════════════════════════════════════
+
+services:
+
+  # ─────────────────────────────────────────────────────────────
+  # SERVIDOR 1 — Estável com restart automático
+  # Conceito: restart policy "always" + healthcheck funcionando
+  # ─────────────────────────────────────────────────────────────
+  servidor-estavel:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: fccpd-estavel
+    ports:
+      - "5001:5000"
+    environment:
+      INSTANCE_NAME: "servidor-estavel"
+      AUTO_CRASH_AFTER: "0"          # nunca crasha automaticamente
+
+    # RESTART POLICY — o Docker reinicia se o container morrer
+    restart: always
+
+    # HEALTHCHECK — Docker chama /health a cada 5s
+    # Se falhar 3x consecutivas → container vira "unhealthy"
+    # Com restart:always, o Docker reinicia containers unhealthy
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 5s          # checa a cada 5 segundos
+      timeout: 3s           # aguarda no máximo 3s por resposta
+      retries: 3            # 3 falhas consecutivas = unhealthy
+      start_period: 10s     # aguarda 10s antes de começar a checar (startup)
+
+    # Limita recursos para a demo de OOM funcionar corretamente
+    mem_limit: 64m
+
+  # ─────────────────────────────────────────────────────────────
+  # SERVIDOR 2 — Instável com crash automático
+  # Conceito: "on-failure" — reinicia só se sair com erro
+  #           Aluno observa o ciclo de crash → restart → crash
+  # ─────────────────────────────────────────────────────────────
+  servidor-instavel:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: fccpd-instavel
+    ports:
+      - "5002:5000"
+    environment:
+      INSTANCE_NAME: "servidor-instavel"
+      AUTO_CRASH_AFTER: "30"         # mata o processo após 30s sozinho
+
+    # on-failure:5 → reinicia só em caso de erro, no máximo 5x
+    # Após 5 tentativas, o Docker desiste (fica em "Restarting" state)
+    # Isso protege contra loops infinitos de crash
+    restart: on-failure:5
+
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+    mem_limit: 64m
+
+  # ─────────────────────────────────────────────────────────────
+  # SERVIDOR 3 — Sem restart policy (morreu, ficou morto)
+  # Conceito: single point of failure — sem fault tolerance
+  # ─────────────────────────────────────────────────────────────
+  servidor-sem-restart:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    container_name: fccpd-sem-restart
+    ports:
+      - "5003:5000"
+    environment:
+      INSTANCE_NAME: "servidor-sem-restart"
+      AUTO_CRASH_AFTER: "0"
+
+    # "no" = não reinicia nunca
+    # Representa um sistema SEM tolerância a falhas
+    restart: "no"
+
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+    mem_limit: 64m
+
+# ─────────────────────────────────────────────────────────────
+# REDE INTERNA
+# Todos os serviços compartilham a mesma rede bridge
+# ─────────────────────────────────────────────────────────────
+networks:
+  default:
+    name: fccpd-demo-net
